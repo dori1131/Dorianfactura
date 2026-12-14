@@ -35,7 +35,7 @@ const readCustomCfg = () => { try { return JSON.parse(localStorage.getItem(CFG_K
 const ACTIVE_FB = readCustomCfg() || FIREBASE_CONFIG;
 const FIREBASE_ON = Boolean(ACTIVE_FB && ACTIVE_FB.apiKey && ACTIVE_FB.projectId);
 
-const DEFAULT_BIZ = { name: "DORIAN EXPRESS LTD", detail: "", address: "25 IVOR ROAD, CV6 1HG COVENTRY" };
+const DEFAULT_BIZ = { name: "DORIAN EXPRESS LTD", detail: "", vatNo: "", address: "25 IVOR ROAD, CV6 1HG COVENTRY" };
 const DEFAULT_BANK = { name: "DORIAN BUSTEAN", bank: "", sort: "20-59-17", account: "00390690" };
 const DEFAULT_COMPANIES = [
   "Great Bear Lutterworth",
@@ -152,6 +152,8 @@ const makeDraft = (profile, number = "001", keep = {}) => ({
   rows: Array.from({ length: DEFAULT_ROWS }, () => newShift(keep.rate ?? "")),
   totalOverride: "",
   archived: false,
+  vatOn: false,
+  vatRate: "20",
 });
 
 // Verifică datele citite (să nu se strice aplicația dacă ceva lipsește)
@@ -168,7 +170,7 @@ function cleanDraft(d, profile) {
       }))
     : base.rows;
   return {
-    biz: { name: str(d.biz?.name, base.biz.name), detail: str(d.biz?.detail), address: str(d.biz?.address, base.biz.address) },
+    biz: { name: str(d.biz?.name, base.biz.name), detail: str(d.biz?.detail), vatNo: str(d.biz?.vatNo), address: str(d.biz?.address, base.biz.address) },
     bank: {
       name: str(d.bank?.name, base.bank.name), bank: str(d.bank?.bank, base.bank.bank),
       sort: str(d.bank?.sort, base.bank.sort), account: str(d.bank?.account, base.bank.account),
@@ -181,6 +183,8 @@ function cleanDraft(d, profile) {
     rows,
     totalOverride: str(d.totalOverride),
     archived: !!d.archived,
+    vatOn: !!d.vatOn,
+    vatRate: str(d.vatRate, "20") || "20",
   };
 }
 function cleanAll(s) {
@@ -217,7 +221,7 @@ function cleanAll(s) {
   const history = Array.isArray(s.history)
     ? s.history.filter((h) => h && h.draft && typeof h.draft === "object").map((h) => ({
         id: str(h.id) || uid(), number: str(h.number), date: str(h.date), billTo: str(h.billTo),
-        total: Number(h.total) || 0, minutes: Number(h.minutes) || 0, paid: !!h.paid, createdAt: Number(h.createdAt) || 0,
+        total: Number(h.total) || 0, vat: Number(h.vat) || 0, minutes: Number(h.minutes) || 0, paid: !!h.paid, createdAt: Number(h.createdAt) || 0,
         draft: cleanDraft(h.draft, profile),
       })).slice(0, 300)
     : [];
@@ -614,6 +618,7 @@ export async function buildInvoicePdf(draft, calc) {
   };
   top += field("Business Name:", draft.biz.name, X0, LW, { size: 13 });
   if (String(draft.biz.detail || "").trim()) top += field("Details:", draft.biz.detail, X0, LW, { size: 10, f: F });
+  if (String(draft.biz.vatNo || "").trim()) top += field("VAT No:", draft.biz.vatNo, X0, LW, { size: 10, f: F });
   top += field("Business Address:", draft.biz.address, X0, LW, { size: 10.5, multiline: true });
   const half = (LW - 12) / 2;
   const h1 = field("Issue Number:", draft.number, X0, half, { size: 11 });
@@ -687,9 +692,9 @@ export async function buildInvoicePdf(draft, calc) {
   textR(tl.s, cx[3] - 6, rt + (totH - tl.size) / 2, tl.size, B, white);
   const th = fit(hhmm(calc.minutes), B, 9, cx[4] - cx[3] - 6);
   textC(th.s, (cx[3] + cx[4]) / 2, rt + (totH - th.size) / 2, th.size, B, white);
-  const tt = fit("TOTAL", B, 8.5, cx[5] - cx[4] - 6);
+  const tt = fit(calc.vatOn ? "SUBTOTAL" : "TOTAL", B, 8.5, cx[5] - cx[4] - 6);
   textC(tt.s, (cx[4] + cx[5]) / 2, rt + (totH - tt.size) / 2, tt.size, B, white);
-  const ta = fit(money(calc.final), B, 9.5, cx[6] - cx[5] - 6);
+  const ta = fit(money(calc.vatOn ? calc.sum : calc.final), B, 9.5, cx[6] - cx[5] - 6);
   textR(ta.s, cx[6] - 4, rt + (totH - ta.size) / 2, ta.size, B, white);
   // grila
   rect(X0, tTop, CW, rt + totH - tTop, { borderColor: blue, borderWidth: 1.2 });
@@ -704,12 +709,22 @@ export async function buildInvoicePdf(draft, calc) {
   top += field("Bank:", draft.bank.bank, X0, BW, { size: 11, f: F });
   top += field("Sort Code:", draft.bank.sort, X0, BW, { size: 11 });
   top += field("Account Number:", draft.bank.account, X0, BW, { size: 11 });
-  const TW = 165, TX = X1 - TW, TH = 64, TT = top - TH - 4;
+  const TW = 165, TX = X1 - TW, TH0 = 64;
+  const vx = calc.vatOn ? 34 : 0;
+  const TH = TH0 + vx, TT = top - TH0 - 4;
   rect(TX, TT, TW, TH, { color: white, borderColor: blue, borderWidth: 2 });
-  rect(TX, TT, TW, 20, { color: blue });
-  textC("T O T A L", TX + TW / 2, TT + 6, 9, B, white);
+  if (calc.vatOn) {
+    const l1 = fit("Subtotal", F, 9, 70), v1 = fit(money(calc.sum), F, 9, TW - 84);
+    text(l1.s, TX + 8, TT + 6, l1.size, F, blue);
+    textR(v1.s, TX + TW - 8, TT + 6, v1.size, F, blue);
+    const l2 = fit(`VAT ${String(round2(calc.rate))}%`, F, 9, 70), v2 = fit(money(calc.vat), F, 9, TW - 84);
+    text(l2.s, TX + 8, TT + 20, l2.size, F, blue);
+    textR(v2.s, TX + TW - 8, TT + 20, v2.size, F, blue);
+  }
+  rect(TX, TT + vx, TW, 20, { color: blue });
+  textC("T O T A L", TX + TW / 2, TT + vx + 6, 9, B, white);
   const tot = fit(money(calc.final), B, 22, TW - 16, 8);
-  textC(tot.s, TX + TW / 2, TT + 20 + (TH - 20 - tot.size) / 2, tot.size, B, blue);
+  textC(tot.s, TX + TW / 2, TT + vx + 20 + (TH0 - 20 - tot.size) / 2, tot.size, B, blue);
 
   return doc.save();
 }
@@ -728,6 +743,8 @@ export default function App() {
   const [reminders, setReminders] = useState(boot.reminders);
   const [history, setHistory] = useState(boot.history);
   const [presets, setPresets] = useState(boot.presets);
+  const [gd, setGdState] = useState(readGd);
+  const setGd = (v) => { setGdState(v); try { localStorage.setItem(GD_KEY, JSON.stringify(v)); } catch { /* ok */ } };
   const [weekly, setWeekly] = useState(boot.weekly);
   const weeklyRef = useRef(boot.weekly); weeklyRef.current = weekly;
   const [tab, setTab] = useState("invoice"); // invoice | notes | reminders | account
@@ -814,9 +831,12 @@ export default function App() {
     }
     sum = round2(sum);
     const hasOverride = String(draft.totalOverride).trim() !== "";
-    const final = hasOverride ? round2(num(draft.totalOverride)) : sum;
-    return { per, minutes, sum, final, hasOverride };
-  }, [draft.rows, draft.totalOverride]);
+    const rate = Math.max(0, num(draft.vatRate));
+    const gross = draft.vatOn ? round2(sum + round2((sum * rate) / 100)) : sum;
+    const final = hasOverride ? round2(num(draft.totalOverride)) : gross;
+    const vat = draft.vatOn ? round2(final - sum) : 0;
+    return { per, minutes, sum, gross, final, hasOverride, vatOn: !!draft.vatOn, vat, rate };
+  }, [draft.rows, draft.totalOverride, draft.vatOn, draft.vatRate]);
 
   /* ---------- auto-salvare ---------- */
   useEffect(() => {
@@ -1071,7 +1091,7 @@ export default function App() {
   const clearAll = () => {
     if (!window.confirm("Ștergi TOATE datele de pe factură? Toate câmpurile devin goale.\n(Datele salvate cu „Salvează” rămân și le poți reîncărca.)")) return;
     edit((d) => ({
-      biz: { name: "", detail: "", address: "" },
+      biz: { name: "", detail: "", vatNo: "", address: "" },
       bank: { name: "", bank: "", sort: "", account: "" },
       number: "",
       date: "",
@@ -1104,6 +1124,36 @@ export default function App() {
   // Pasul 1: creează PDF-ul. Pasul 2 (fereastra „PDF gata”): TU alegi unde îl salvezi.
   const defaultPdfName = () =>
     `Invoice_${(draft.number || "001").replace(/[^\w-]+/g, "")}${draft.date ? "_" + ukDate(draft.date).replace(/\//g, "-") : ""}.pdf`;
+  // interactive=true: se poate deschide fereastra Google (doar din apăsare de buton)
+  const driveUpload = async (blob, name, interactive) => {
+    if (!gd.clientId) { flash("Drive nu e configurat – vezi tabul Cont"); return false; }
+    try {
+      const token = await gdGetToken(gd.clientId, interactive);
+      if (!token) return false;
+      const folderId = await gdEnsureFolder(token, gd.folderId);
+      if (folderId !== gd.folderId) setGd({ ...gd, folderId });
+      await gdUploadPdf(token, folderId, name, blob);
+      flash("Salvat în Google Drive ✓");
+      return true;
+    } catch (e) {
+      flash(String(e && e.message).includes("popup") ? "Fereastra Google a fost închisă" : "Drive: nu a mers – verifică Client ID / internetul");
+      return false;
+    }
+  };
+  const driveTest = async () => {
+    if (!gd.clientId) return;
+    try {
+      const token = await gdGetToken(gd.clientId, true);
+      const folderId = await gdEnsureFolder(token, gd.folderId);
+      setGd({ ...gd, folderId });
+      flash("Conectat la Drive ✓ folderul e gata");
+    } catch (e) { flash("Conectarea a eșuat – verifică Client ID și adresa site-ului"); }
+  };
+  const driveFromModal = async () => {
+    if (!pdfReady) return;
+    const ok = await driveUpload(pdfReady.blob, pdfFileName(), true);
+    if (ok) setPdfReady((p) => (p ? { ...p, driveDone: true } : p));
+  };
   const exportData = async () => {
     const obj = { ...latestRef.current, schema: SCHEMA, exportedAt: Date.now() };
     const name = `DorianFactura-backup-${todayISO()}.json`;
@@ -1130,7 +1180,7 @@ export default function App() {
     const snap = JSON.parse(JSON.stringify({ ...draft, archived: true }));
     setHistory((h) => {
       const old = h.find((x) => x.number === draft.number);
-      const entry = { id: old ? old.id : uid(), number: draft.number, date: draft.date, billTo: draft.billTo.name, total: calc.final, minutes: calc.minutes, paid: old ? old.paid : false, createdAt: old ? old.createdAt : Date.now(), draft: snap };
+      const entry = { id: old ? old.id : uid(), number: draft.number, date: draft.date, billTo: draft.billTo.name, total: calc.final, vat: calc.vat, minutes: calc.minutes, paid: old ? old.paid : false, createdAt: old ? old.createdAt : Date.now(), draft: snap };
       return [entry, ...h.filter((x) => x.id !== entry.id)].slice(0, 300);
     });
     setDraft((d) => ({ ...d, archived: true }));
@@ -1155,10 +1205,13 @@ export default function App() {
     setTab("invoice");
     flash(`Factura ${entry.number} deschisă ✓`);
   };
+  useEffect(() => { if (gd.clientId) loadGis().catch(() => {}); }, [gd.clientId]);
   const downloadPdf = async () => {
     setOpenCo(null);
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     setBusy(true);
+    // Drive automat: cerem permisiunea Google imediat (din apăsarea butonului), dacă nu e deja validă
+    const tokP = gd.auto && gd.clientId ? gdGetToken(gd.clientId, true).catch(() => "") : null;
     try {
       const bytes = await buildInvoicePdf(draft, calc);
       const blob = new Blob([bytes], { type: "application/pdf" });
@@ -1166,6 +1219,8 @@ export default function App() {
       setPdfReady({ blob, url: URL.createObjectURL(blob), name: defaultPdfName() });
       try { window.__lastPdf = blob; } catch { /* ok */ }
       archiveInvoice();
+      if (tokP) await tokP;
+      if (gd.auto && gd.clientId) driveUpload(blob, defaultPdfName().replace(/[\\/:*?"<>|]+/g, "-") + (/\.pdf$/i.test(defaultPdfName()) ? "" : ".pdf"), false).then((ok) => { if (ok) setPdfReady((p) => (p ? { ...p, driveDone: true } : p)); });
     } catch (e) {
       flash("Eroare la PDF – încearcă din nou");
     } finally {
@@ -1259,7 +1314,7 @@ export default function App() {
             </svg>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-[23px] font-black tracking-tight">Dorian<span style={{ color: "#5aa2ff" }}>Factura</span></div>
-              <div className="truncate text-[13px] font-semibold text-white/85">Invoice Generator v8</div>
+              <div className="truncate text-[13px] font-semibold text-white/85">Invoice Generator v9</div>
             </div>
             <div className="theme-toggle" role="group" aria-label="Temă">
               <button className={dark ? "" : "on"} onClick={() => setDark(false)} aria-label="Mod luminos"><Sun size={16} /></button>
@@ -1301,6 +1356,7 @@ export default function App() {
         {tab === "reminders" && (
           <RemindersTab reminders={reminders} setReminders={setReminders} flash={flash} notif={notif} askNotif={askNotif} prefill={remPrefill} clearPrefill={clearPrefill} />
         )}
+        {tab === "account" && <DriveCard gd={gd} setGd={setGd} onConnect={driveTest} />}
         {tab === "account" && <BackupCard onExport={exportData} onImport={importData} />}
         {tab === "account" && (
           <AccountTab user={user} cloud={cloud} fbReady={fbReady} configured={FIREBASE_ON} onRegister={doRegister} onLogin={doLogin} onLogout={doLogout} onReset={doReset}
@@ -1537,21 +1593,45 @@ export default function App() {
               </div>
             </div>
 
+            {/* TVA opțional */}
+            <div className="card">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[12px] font-extrabold uppercase" style={{ color: "var(--accent)" }}>TVA (VAT)</span>
+                <button className={"btn3d btn-sm " + (draft.vatOn ? "b-green" : "b-white")} onClick={() => setField("vatOn", !draft.vatOn)}>{draft.vatOn ? "Pornit" : "Oprit"}</button>
+                {draft.vatOn && (
+                  <div className="pricebox" style={{ padding: ".3rem .7rem" }}>
+                    <input className="w-12 bg-transparent text-right font-black tnum" inputMode="decimal" value={draft.vatRate} onChange={(e) => setField("vatRate", e.target.value)} />
+                    <span className="font-bold">%</span>
+                  </div>
+                )}
+              </div>
+              {draft.vatOn && (
+                <div className="mt-1.5 space-y-0.5 text-[14px] font-bold tnum" style={{ color: "var(--ink)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>Subtotal</span><span>{money(calc.sum)}</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>VAT {String(calc.rate)}%</span><span>{money(calc.vat)}</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--accent)" }}><span>Total de plată</span><span>{money(calc.final)}</span></div>
+                </div>
+              )}
+              {!String(draft.biz.vatNo || "").trim() && draft.vatOn && (
+                <div className="mt-1 text-[12px]" style={{ color: "var(--muted)" }}>Adaugă numărul de TVA în datele firmei (creionul de la firmă).</div>
+              )}
+            </div>
+
             {/* Total editabil (rotunjire) */}
             <div className="card">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[12px] font-extrabold uppercase" style={{ color: "var(--accent)" }}>Total de plată (editabil)</span>
                 <div className="pricebox" style={{ padding: ".3rem .7rem" }}>
                   <span className="font-bold">£</span>
-                  <input className="w-24 bg-transparent text-right font-black tnum" inputMode="decimal" placeholder={calc.sum.toFixed(2)} value={draft.totalOverride} onChange={(e) => setField("totalOverride", e.target.value)} />
+                  <input className="w-24 bg-transparent text-right font-black tnum" inputMode="decimal" placeholder={calc.gross.toFixed(2)} value={draft.totalOverride} onChange={(e) => setField("totalOverride", e.target.value)} />
                 </div>
                 <button className="btn3d b-white btn-sm" onClick={() => roundTotal("near")}>≈ Rotunjește</button>
                 <button className="btn3d b-white btn-sm" onClick={() => roundTotal("up")}>↑ În sus</button>
                 {calc.hasOverride && <button className="btn3d b-white btn-sm" onClick={() => setField("totalOverride", "")}><RotateCcw size={13} /> Auto</button>}
               </div>
               <div className="mt-1 text-[12px]" style={{ color: "var(--muted)" }}>
-                Calculat automat: <b className="tnum">{money(calc.sum)}</b>
-                {calc.hasOverride && <> · Diferență: <b className="tnum">{(calc.final - calc.sum >= 0 ? "+" : "−") + money(Math.abs(calc.final - calc.sum))}</b></>}
+                Calculat automat: <b className="tnum">{money(calc.gross)}</b>
+                {calc.hasOverride && <> · Diferență: <b className="tnum">{(calc.final - calc.gross >= 0 ? "+" : "−") + money(Math.abs(calc.final - calc.gross))}</b></>}
               </div>
             </div>
 
@@ -1593,6 +1673,8 @@ export default function App() {
                 <input className={fieldCls} value={draft.biz.name} onChange={(e) => setBiz("name", e.target.value.toUpperCase())} /></label>
               <label className="block"><span className="mb-0.5 block text-[11px] font-extrabold uppercase text-[#0047db]">Details (ex: Company No., VAT, telefon)</span>
                 <input className={fieldCls} value={draft.biz.detail} onChange={(e) => setBiz("detail", e.target.value)} placeholder="Company no 12345678" /></label>
+              <label className="block"><span className="mb-0.5 block text-[11px] font-extrabold uppercase text-[#0047db]">VAT No. (opțional)</span>
+                <input className={fieldCls} value={draft.biz.vatNo || ""} onChange={(e) => setBiz("vatNo", e.target.value)} placeholder="GB123456789" /></label>
               <label className="block"><span className="mb-0.5 block text-[11px] font-extrabold uppercase text-[#0047db]">Business Address</span>
                 <textarea className={fieldCls + " resize-none"} rows={2} value={draft.biz.address} onChange={(e) => setBiz("address", e.target.value.toUpperCase())} /></label>
               <div className="grid grid-cols-2 gap-2 pt-1">
@@ -1662,6 +1744,9 @@ export default function App() {
             <button className="btn3d b-green mb-3 w-full" style={{ padding: "14px", fontSize: 16 }} onClick={saveChoose}>
               <Share2 size={18} /> Salvează – aleg eu unde
             </button>
+            <button className="btn3d b-white mb-3 w-full" onClick={driveFromModal} disabled={!!pdfReady.driveDone}>
+              {pdfReady.driveDone ? <><Check size={16} /> Salvat în Drive</> : "☁️ Salvează în Google Drive"}
+            </button>
             <div className="mb-3 grid grid-cols-2 gap-2">
               <button className="btn3d b-white btn-sm" onClick={() => window.open(pdfReady.url, "_blank")}><Eye size={15} /> Vezi PDF-ul</button>
               <button className="btn3d b-white btn-sm" onClick={directDownload}><Download size={15} /> Descarcă direct</button>
@@ -1709,6 +1794,106 @@ export default function App() {
 /* ================================================================== */
 /* 6) TAB-URI NOI (v4): Notițe, Remindere, Cont                        */
 /* ================================================================== */
+const GD_KEY = "dorian-gdrive";
+const GD_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const GD_FOLDER = "DorianFactura Facturi";
+const readGd = () => { try { return { clientId: "", auto: false, folderId: "", ...(JSON.parse(localStorage.getItem(GD_KEY) || "{}")) }; } catch { return { clientId: "", auto: false, folderId: "" }; } };
+const gdTok = { token: "", exp: 0, client: null, cid: "" };
+function loadGis() {
+  return new Promise((res, rej) => {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return res();
+    const old = document.getElementById("gis-sdk");
+    if (old) { old.addEventListener("load", () => res()); old.addEventListener("error", () => rej(new Error("gis"))); return; }
+    const sc = document.createElement("script");
+    sc.id = "gis-sdk"; sc.src = "https://accounts.google.com/gsi/client"; sc.async = true;
+    sc.onload = () => res(); sc.onerror = () => rej(new Error("gis"));
+    document.head.appendChild(sc);
+  });
+}
+// Cere permisiunea Google (popup) – trebuie apelat dintr-o apăsare de buton
+async function gdGetToken(clientId, interactive) {
+  if (gdTok.token && Date.now() < gdTok.exp - 60000 && gdTok.cid === clientId) return gdTok.token;
+  if (!interactive) return "";
+  await loadGis();
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId, scope: GD_SCOPE,
+      callback: (r) => {
+        if (r && r.access_token) { gdTok.token = r.access_token; gdTok.exp = Date.now() + (Number(r.expires_in) || 3600) * 1000; gdTok.cid = clientId; resolve(r.access_token); }
+        else reject(new Error((r && r.error) || "auth"));
+      },
+      error_callback: (e) => reject(new Error((e && e.type) || "popup")),
+    });
+    client.requestAccessToken({ prompt: gdTok.cid === clientId ? "" : "" });
+  });
+}
+async function gdEnsureFolder(token, cached) {
+  const H = { Authorization: "Bearer " + token };
+  if (cached) {
+    const r = await fetch(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed`, { headers: H });
+    if (r.ok) { const j = await r.json(); if (!j.trashed) return cached; }
+  }
+  const q = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and name='${GD_FOLDER}' and trashed=false`);
+  const f = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`, { headers: H });
+  if (!f.ok) throw new Error("folder-search " + f.status);
+  const fj = await f.json();
+  if (fj.files && fj.files[0]) return fj.files[0].id;
+  const c = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
+    method: "POST", headers: { ...H, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: GD_FOLDER, mimeType: "application/vnd.google-apps.folder" }),
+  });
+  if (!c.ok) throw new Error("folder-create " + c.status);
+  return (await c.json()).id;
+}
+async function gdUploadPdf(token, folderId, name, blob) {
+  const meta = new Blob([JSON.stringify({ name, parents: [folderId], mimeType: "application/pdf" })], { type: "application/json" });
+  const form = new FormData();
+  form.append("metadata", meta);
+  form.append("file", blob, name);
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name", {
+    method: "POST", headers: { Authorization: "Bearer " + token }, body: form,
+  });
+  if (!r.ok) throw new Error("upload " + r.status);
+  return r.json();
+}
+
+function DriveCard({ gd, setGd, onConnect }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card mt-3" style={{ padding: "10px 12px" }}>
+      <div className="text-[15px] font-black" style={{ color: "var(--ink)" }}>☁️ Google Drive – facturi automat</div>
+      <div className="text-[12px] font-bold" style={{ color: "var(--muted)" }}>
+        Fiecare PDF se poate salva în folderul „{GD_FOLDER}” din Drive-ul tău. Aplicația vede doar fișierele create de ea.
+      </div>
+      {!gd.clientId ? (
+        <div className="mt-2">
+          <div className="text-[13px] font-bold" style={{ color: "var(--ink)" }}>Nu e configurat încă. Ai nevoie de un „Client ID” gratuit de la Google (pașii sunt în ghid).</div>
+          <button className="btn3d b-white btn-sm mt-2" onClick={() => setOpen(true)}>Introdu Client ID</button>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-2">
+          <div className="flex gap-2">
+            <button className="btn3d b-blue btn-sm flex-1" onClick={onConnect}>Conectează / Testează</button>
+            <button className={"btn3d btn-sm flex-1 " + (gd.auto ? "b-green" : "b-white")} onClick={() => setGd({ ...gd, auto: !gd.auto })}>
+              Automat: {gd.auto ? "Pornit" : "Oprit"}
+            </button>
+          </div>
+          <button className="btn3d b-white btn-sm" onClick={() => setOpen(true)}>Schimbă Client ID</button>
+        </div>
+      )}
+      {open && (
+        <div className="mt-2">
+          <input className="field3d w-full px-3 py-2 font-semibold text-[14px]" placeholder="xxxx.apps.googleusercontent.com" defaultValue={gd.clientId} id="gd-cid" />
+          <div className="mt-2 flex gap-2">
+            <button className="btn3d b-green btn-sm flex-1" onClick={() => { const v = (document.getElementById("gd-cid").value || "").trim(); gdTok.token = ""; setGd({ ...gd, clientId: v, folderId: "" }); setOpen(false); }}>Salvează</button>
+            <button className="btn3d b-white btn-sm flex-1" onClick={() => setOpen(false)}>Anulează</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const fieldCls = "field3d w-full px-3 py-2 font-semibold text-[15px]";
 const roDay = (iso) => {
   if (!iso) return "";
@@ -1785,7 +1970,7 @@ function HistoryTab({ history, setHistory, onOpen, onDup, flash }) {
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
             <div className="min-w-0">
               <div className="text-[16px] font-black" style={{ color: "var(--ink)" }}>Nr. {h.number} <span className="text-[13px] font-bold" style={{ color: "var(--muted)" }}>· {h.date ? ukDate(h.date) : "fără dată"}</span></div>
-              <div className="truncate text-[13px] font-bold" style={{ color: "var(--muted)" }}>{h.billTo || "—"} · {hhmm(h.minutes)} h</div>
+              <div className="truncate text-[13px] font-bold" style={{ color: "var(--muted)" }}>{h.billTo || "—"} · {hhmm(h.minutes)} h{h.vat > 0 ? ` · din care TVA ${money(h.vat)}` : ""}</div>
             </div>
             <div className="text-[18px] font-black tnum" style={{ color: "var(--accent)" }}>{money(h.total)}</div>
           </div>

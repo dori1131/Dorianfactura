@@ -1,5 +1,5 @@
 // Service worker: aplicația merge și fără internet (după prima deschidere)
-const CACHE = "facturi-v11";
+const CACHE = "facturi-v12";
 const CORE = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();

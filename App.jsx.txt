@@ -82,13 +82,13 @@ const toMin = (t) => {
   return h * 60 + m;
 };
 // Minute lucrate: suportă ture de noapte și scade 45 min pauză (dacă tura > 45 min)
-export function shiftMinutes(start, end) {
+export function shiftMinutes(start, end, noBreak = false) {
   const s = toMin(start), e = toMin(end);
   if (s == null || e == null) return 0;
   let d = e - s;
   if (d < 0) d += 1440; // trece de miezul nopții
   if (d === 0) return 0;
-  if (d > BREAK_MIN) d -= BREAK_MIN;
+  if (!noBreak && d > BREAK_MIN) d -= BREAK_MIN;
   return d;
 }
 export const hhmm = (min) => {
@@ -103,9 +103,9 @@ const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const money = (n) =>
   "£" + round2(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function rowCalc(r) {
+export function rowCalc(r, noBreak = false) {
   if (r.type === "shift") {
-    const minutes = shiftMinutes(r.start, r.end);
+    const minutes = shiftMinutes(r.start, r.end, noBreak);
     return { minutes, amount: round2((minutes / 60) * num(r.price)) };
   }
   return { minutes: 0, amount: round2(num(r.qty) * num(r.price)) };
@@ -154,6 +154,7 @@ const makeDraft = (profile, number = "001", keep = {}) => ({
   archived: false,
   vatOn: false,
   vatRate: "20",
+  noBreak: !!keep.noBreak,
 });
 
 // Verifică datele citite (să nu se strice aplicația dacă ceva lipsește)
@@ -184,6 +185,7 @@ function cleanDraft(d, profile) {
     totalOverride: str(d.totalOverride),
     archived: !!d.archived,
     vatOn: !!d.vatOn,
+    noBreak: !!d.noBreak,
     vatRate: str(d.vatRate, "20") || "20",
   };
 }
@@ -824,7 +826,7 @@ export default function App() {
     let minutes = 0, sum = 0;
     const per = {};
     for (const r of draft.rows) {
-      const c = rowCalc(r);
+      const c = rowCalc(r, draft.noBreak);
       per[r.id] = c;
       minutes += c.minutes;
       sum += c.amount;
@@ -836,7 +838,7 @@ export default function App() {
     const final = hasOverride ? round2(num(draft.totalOverride)) : gross;
     const vat = draft.vatOn ? round2(final - sum) : 0;
     return { per, minutes, sum, gross, final, hasOverride, vatOn: !!draft.vatOn, vat, rate };
-  }, [draft.rows, draft.totalOverride, draft.vatOn, draft.vatRate]);
+  }, [draft.rows, draft.totalOverride, draft.vatOn, draft.vatRate, draft.noBreak]);
 
   /* ---------- auto-salvare ---------- */
   useEffect(() => {
@@ -1078,7 +1080,7 @@ export default function App() {
   };
   const newInvoice = () => {
     if (!window.confirm("Factură nouă (6 zile)? Numărul crește, plătitorul și prețul rămân.")) return;
-    edit((d) => makeDraft(profile, freshNumber(history, d.number), { billTo: d.billTo, rate: d.rate }));
+    edit((d) => makeDraft(profile, freshNumber(history, d.number), { billTo: d.billTo, rate: d.rate, noBreak: d.noBreak }));
     flash("Factură nouă ✓");
   };
   // Golește doar tabelul (rândurile, data, totalul). Firma, banca și Bill To rămân.
@@ -1314,7 +1316,7 @@ export default function App() {
             </svg>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-[23px] font-black tracking-tight">Dorian<span style={{ color: "#5aa2ff" }}>Factura</span></div>
-              <div className="truncate text-[13px] font-semibold text-white/85">Invoice Generator v9</div>
+              <div className="truncate text-[13px] font-semibold text-white/85">Invoice Generator v10</div>
             </div>
             <div className="theme-toggle" role="group" aria-label="Temă">
               <button className={dark ? "" : "on"} onClick={() => setDark(false)} aria-label="Mod luminos"><Sun size={16} /></button>
@@ -1372,6 +1374,9 @@ export default function App() {
                 <span className="text-[12px] font-black uppercase">Preț/Oră £</span>
                 <input className="w-16 bg-transparent text-right text-[16px] font-bold tnum" inputMode="decimal" placeholder="0.00" value={draft.rate} onChange={(e) => setField("rate", e.target.value)} />
               </label>
+              <button className={"btn3d qb col-span-2 " + (draft.noBreak ? "b-amber" : "b-green")} onClick={() => setField("noBreak", !draft.noBreak)}>
+                <Clock size={19} /> Pauză 45 min: {draft.noBreak ? "NU se scade" : "se scade"}
+              </button>
               <button className="btn3d b-blue qb" onClick={applyRate}><Check size={20} /> Aplică la toate</button>
               <button className="btn3d b-white qb" onClick={() => addRow(newShift(draft.rate))}><Calendar size={19} /> + Rând Tură</button>
               <button className="btn3d b-indigo qb" onClick={() => addRow(newNight())}><Moon size={19} /> + Night Out</button>
